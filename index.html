@@ -399,6 +399,7 @@ function tick(dt){
   for (let i=obs.length-1; i>=0; i--){
     const o = obs[i];
     if (o.type === 'pit') continue;                 // 坑稍后单独处理
+    if (orbHitAny(o)){ smash(o); continue; }        // 护盾环绕：碰到非坑障碍直接打掉
     let hitP = null;
     for (const p of players){
       if (p.lane !== o.lane) continue;
@@ -543,7 +544,7 @@ function collect(it, player){
     else { S.score += 30; sfx.fire(); pushFloat(it.x, it.y-16, '火力已 Lv3 → +30', '#ff6a2f', 18, 1); }
   } else if (it.kind === 'shield'){
     if (S.shield < 2){ S.shield++; sfx.shield();
-      pushFloat(it.x, it.y-16, '护盾！ +' + S.shield + ' 环', '#6fb4d8', 22, 1.2);
+      pushFloat(it.x, it.y-16, '护盾环！ +' + S.shield + ' · 环绕清障', '#6fb4d8', 22, 1.2);
       pushParts(it.x, it.y, 14, '#6fb4d8', 220, 700); }
     else { S.score += 25; sfx.shield(); pushFloat(it.x, it.y-16, '护盾已满 → +25', '#6fb4d8', 18, 1); }
   } else if (it.kind === 'grass'){
@@ -578,6 +579,29 @@ function smash(o){
   pushFloat(o.x + o.w/2, o.base-70, '+' + bonus, '#ffd76e', o.type==='train'?24:22, 1);
   obs.splice(i,1);
 }
+const ORB_R = 14, ORBIT_R = 68;                 // 护盾环绕清障：半径加大
+function orbHit(o, p){
+  const cx = p.x, cy = p.y - 34;
+  const ry0 = o.base - 70, ry1 = o.base;
+  for (let i=0;i<S.shield;i++){
+    const a = S.t*3 + i*Math.PI;
+    const ox = cx + Math.cos(a)*ORBIT_R;
+    const oy = cy + Math.sin(a)*ORBIT_R;
+    const nx = clamp(ox, o.x, o.x + o.w);
+    const ny = clamp(oy, ry0, ry1);
+    const dx = ox - nx, dy = oy - ny;
+    if (dx*dx + dy*dy < ORB_R*ORB_R) return true;
+  }
+  return false;
+}
+function orbHitAny(o){
+  if (S.shield <= 0) return false;
+  for (const p of players){
+    if (p.lane !== o.lane) continue;
+    if (orbHit(o, p)) return true;
+  }
+  return false;
+}
 function trip(p){
   p.tripT = 0.95; p.invuln = 1.5; S.combo = 0; S.energy = Math.max(0, S.energy - 25);
   sfx.trip(); S.shakeT = 0.15; S.shakeAmp = 2;
@@ -588,12 +612,6 @@ function trip(p){
 function loseLife(cause, player){
   const p = player || players[0];
   if (p.invuln > 0 || S.mode !== 'play') return;
-  if (S.shield > 0){
-    S.shield--; p.invuln = 1.2; S.combo = 0;
-    sfx.smash(); pushParts(p.x, p.y-40, 20, '#6fb4d8', 260, 800);
-    pushFloat(p.x, p.y-70, '护盾挡下一击！', '#6fb4d8', 22, 1.2);
-    return;
-  }
   S.lives--; p.invuln = 2.0; S.lostFlash = 0.5; S.combo = 0;
   S.shakeT = 0.3; S.shakeAmp = 4;
   sfx.hit(); pushParts(p.x, p.y-30, 16, '#e5484d', 240, 800);
@@ -732,16 +750,17 @@ function drawGround(){
     }
     if (pseed(i+13) < 0.22){ ctx.fillStyle = '#ff9fb0'; ctx.beginPath(); ctx.arc(gx+6, GROUND_Y+10-h, 3, 0, Math.PI*2); ctx.fill(); ctx.fillStyle = '#3f8a36'; }
   }
-  // 上方高架桥（P2 车道）
-  ctx.fillStyle = '#8a7a5f'; ctx.fillRect(0, TOP_Y, W, 20);
-  ctx.fillStyle = '#a89a7a'; ctx.fillRect(0, TOP_Y, W, 7);
-  ctx.strokeStyle = '#5f5545'; ctx.lineWidth = 2.5; ctx.strokeRect(0, TOP_Y, W, 20);
-  // 草丛点缀
-  ctx.strokeStyle = '#4f9e4f'; ctx.lineWidth = 2;
-  for (let i=0;i<16;i++){
-    const gx = i*68 - (worldX % 68);
-    const h = 6 + pseed(i+3)*6;
-    ctx.beginPath(); ctx.moveTo(gx, TOP_Y); ctx.lineTo(gx-2, TOP_Y-h); ctx.moveTo(gx, TOP_Y); ctx.lineTo(gx+2, TOP_Y-h*0.8); ctx.stroke();
+  // 上方高架桥（P2 车道，仅双人模式显示）
+  if (S.numPlayers === 2){
+    ctx.fillStyle = '#8a7a5f'; ctx.fillRect(0, TOP_Y, W, 20);
+    ctx.fillStyle = '#a89a7a'; ctx.fillRect(0, TOP_Y, W, 7);
+    ctx.strokeStyle = '#5f5545'; ctx.lineWidth = 2.5; ctx.strokeRect(0, TOP_Y, W, 20);
+    ctx.strokeStyle = '#4f9e4f'; ctx.lineWidth = 2;
+    for (let i=0;i<16;i++){
+      const gx = i*68 - (worldX % 68);
+      const h = 6 + pseed(i+3)*6;
+      ctx.beginPath(); ctx.moveTo(gx, TOP_Y); ctx.lineTo(gx-2, TOP_Y-h); ctx.moveTo(gx, TOP_Y); ctx.lineTo(gx+2, TOP_Y-h*0.8); ctx.stroke();
+    }
   }
 }
 function drawBGCows(){
@@ -1024,11 +1043,11 @@ function drawBull(p){
   if (S.shield > 0){
     for (let i=0;i<S.shield;i++){
       const ang = S.t*3 + i*Math.PI;
-      const sx = Math.cos(ang)*46, sy = -34 + Math.sin(ang)*46;
+      const sx = Math.cos(ang)*ORBIT_R, sy = -34 + Math.sin(ang)*ORBIT_R;
       ctx.save(); ctx.translate(sx, sy);
       ctx.globalAlpha = 0.75 + Math.sin(S.t*8+i)*0.2;
       ctx.fillStyle='rgba(111,180,216,0.8)'; ctx.strokeStyle='#3f7f9f'; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.arc(0,0,9,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0,0,10,0,Math.PI*2); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
   }
@@ -1160,7 +1179,7 @@ function drawTitle(){
   crudeText('牛来！', W/2-40, 108, 74, '#c77700', 'center', 'bold');
   crudeText('牛市来！', W/2+4, 136, 50, '#e5484d', 'center', 'bold');
   crudeText('—— 手搓跑酷 · 献给相信大A的每一位股民 ——', W/2, 178, 22, '#4a3b2a');
-  crudeText('蘑菇变大(x2) · 火之花开火 · 护盾挡击 · 吃草奔向草原 · 连击加码', W/2, 214, 19, '#4a3b2a');
+  crudeText('蘑菇变大(x2) · 火之花开火 · 护盾环绕清障 · 吃草奔向草原 · 连击加码', W/2, 214, 19, '#4a3b2a');
   crudeText('分数实时累计 · 护眼调速 · 快结束预警 · 晨昏色调', W/2, 240, 16, '#8a7a5f');
   // 单双人按钮
   ctx.save();
